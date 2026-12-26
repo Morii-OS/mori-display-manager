@@ -185,7 +185,10 @@ bool Daemon::autologin()
 
 bool Daemon::startAutologin()
 {
-    const std::string &id = m_config.autologinSession.empty() ? m_config.defaultSession : m_config.autologinSession;
+    // resolveDefaultSession rather than the field: a named default that is not installed
+    // used to be the only way this could fail, and it failed quietly.
+    const std::string id = m_config.autologinSession.empty() ? m_config.resolveDefaultSession()
+                                                             : m_config.autologinSession;
     const auto entry = findSession(m_config.sessionDirectories, id);
     if (!entry) {
         CF_WARNING(base::LogCategory::defaultCategory()) << "No session" << id << "to log in to automatically";
