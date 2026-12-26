@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 project(cutefish-dm
     VERSION 1.0
-    DESCRIPTION "Cutefish display manager"
+    DESCRIPTION "Mori OS display manager"
     LANGUAGES CXX
 )
 

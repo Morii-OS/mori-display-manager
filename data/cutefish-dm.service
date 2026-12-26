@@ -1,5 +1,5 @@
 [Unit]
-Description=Cutefish Display Manager
+Description=Mori OS Display Manager
 Conflicts=getty@tty1.service
 After=getty@tty1.service systemd-user-sessions.service systemd-logind.service
 # The login screen takes over plymouth's splash, as GDM does.
