@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include "base/settings.h"
+#include "sessions.h"
 #include "base/strings.h"
 
 #include <unistd.h>
@@ -28,7 +29,11 @@ Config Config::load(const std::string &path)
     if (settings.contains("Session/Directories"))
         config.sessionDirectories = base::strings::split(settings.stringValue("Session/Directories"), ':',
                                                          base::strings::SplitBehavior::SkipEmptyParts);
-    config.defaultSession = settings.stringValue("Session/Default", config.defaultSession);
+    // An explicit Session/Default wins outright, including when it names a session this
+    // program knows nothing about: that is an operator's choice, and silently replacing it
+    // with a preference would make a configured system start something other than the
+    // session it was configured to start.
+    config.defaultSession = settings.stringValue("Session/Default", std::string());
 
     config.autologinUser = settings.stringValue("Autologin/User", config.autologinUser);
     config.autologinSession = settings.stringValue("Autologin/Session", config.autologinSession);
@@ -74,6 +79,26 @@ std::vector<std::string> splitCommand(const std::string &command)
         arguments.push_back(argument);
 
     return arguments;
+}
+
+// The installed session this program should start when nobody named one. Checking the
+// directories rather than trusting the name is the whole point: an id that is not on disk
+// does not fail loudly, it logs one line and leaves the machine at the greeter, which reads
+// as a login that will not work rather than as a session that is not installed.
+std::string Config::resolveDefaultSession() const
+{
+    if (!defaultSession.empty())
+        return defaultSession;
+
+    const std::vector<SessionEntry> installed = findSessions(sessionDirectories);
+    for (const std::string &id : defaultSessionPreference)
+        for (const SessionEntry &entry : installed)
+            if (entry.id == id)
+                return id;
+
+    // Nothing Mori prefers is installed. Reporting the first preference is still the right
+    // answer: it names what the configuration wanted, which is what the caller logs.
+    return defaultSessionPreference.empty() ? std::string() : defaultSessionPreference.front();
 }
 
 } // namespace dm
