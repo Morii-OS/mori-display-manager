@@ -1,10 +1,12 @@
 find_package(GTest REQUIRED)
 
 add_executable(dm-test
+    bootsplash_test.cpp
     dm_test.cpp
     sessionenv_test.cpp
     terminal_stub.cpp
     ../daemon/backgrounds.cpp
+    ../daemon/bootsplash.cpp
     ../daemon/config.cpp
     ../daemon/daemon.cpp
     ../daemon/greeterserver.cpp
