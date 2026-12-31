@@ -22,7 +22,7 @@ endif()
 set(DM_HELPER_PATH ${CMAKE_INSTALL_FULL_LIBEXECDIR}/cutefish-dm-helper)
 set(DM_SESSION_WRAPPER ${CMAKE_INSTALL_FULL_LIBEXECDIR}/cutefish-dm-session)
 
-add_library(cutefish-dm-common STATIC common/wire.cpp)
+add_library(cutefish-dm-common STATIC common/wire.cpp common/sessionenv.cpp)
 target_link_libraries(cutefish-dm-common PUBLIC Cutefish::ToolkitBase)
 
 add_executable(cutefish-dm
