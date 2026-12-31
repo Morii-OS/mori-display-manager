@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <csignal>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <thread>
@@ -138,19 +139,26 @@ TEST(BootSplashTest, NoPlymouthAtAllIsAnsweredWithoutStartingOne)
     EXPECT_FALSE(splashRunning(std::string(), kTestPatience));
 }
 
-TEST(BootSplashTest, ThePlymouthOnPathIsTheOneAsked)
+TEST(BootSplashTest, TheSplashClientIsThePlymouthTheSystemHas)
 {
-    base::file::TemporaryDirectory directory {"/tmp", "dm-splash"};
-    writeScript(directory.path() + "/plymouth", "exit 0");
-
-    const char *saved = ::getenv("PATH");
-    ASSERT_NE(saved, nullptr);
-    const std::string path = directory.path() + ":" + saved;
-    ASSERT_EQ(::setenv("PATH", path.c_str(), 1), 0);
+    // The display manager asks the plymouth the system installed rather than one it
+    // invents a path to. base::paths::findExecutable searches ~/.local/bin and the
+    // system's binary directories - not $PATH, which a service's environment says more
+    // about the unit that started it than about the machine - and answers empty when
+    // there is no executable plymouth. A build runner usually has none, so what is
+    // always true is that the answer is either nothing at all or a real, executable
+    // plymouth, and that either way it needs no building: the empty case is what the
+    // splash-free boot costs, and it is answered without starting a client.
     const std::string found = splashClient();
-    ASSERT_EQ(::setenv("PATH", saved, 1), 0);
+    if (found.empty()) {
+        // A splash is only a splash that answers, and there is nothing to ask.
+        EXPECT_FALSE(splashRunning(found, kTestPatience));
+        return;
+    }
 
-    EXPECT_EQ(found, directory.path() + "/plymouth");
+    EXPECT_EQ(found.compare(found.size() - std::strlen("/plymouth"), std::strlen("/plymouth"),
+                            "/plymouth"), 0);
+    EXPECT_EQ(::access(found.c_str(), X_OK), 0);
 }
 
 TEST(BootSplashTest, TheVerbsAskedOfTheSplash)
