@@ -9,9 +9,9 @@
 #include "base/event_loop.h"
 #include "base/i18n.h"
 #include "base/logging.h"
-#include "base/paths.h"
 #include "base/process.h"
 
+#include "bootsplash.h"
 #include "sessions.h"
 #include "terminal.h"
 
@@ -41,27 +41,9 @@ static std::optional<uid_t> uidOf(const std::string &user)
     return entry->pw_uid;
 }
 
-// Runs a program to its end with this process's output; its exit code, or -2
-// when it cannot be started.
-static int execute(const std::string &program, const std::vector<std::string> &arguments)
-{
-    base::Process process;
-    process.setOutputForwarded(true);
-    int exitCode = -1;
-    process.onFinished = [&exitCode](int code, bool crashed) { exitCode = crashed ? -1 : code; };
-    if (!process.start(program, arguments))
-        return -2;
-    while (!process.waitForFinished(std::chrono::hours(1))) {
-    }
-    return exitCode;
-}
-
-// As GDM does: plymouth gives up the display with its splash left on screen.
-static bool bootSplashRunning()
-{
-    const std::string plymouth = base::paths::findExecutable("plymouth");
-    return !plymouth.empty() && execute(plymouth, {"--ping"}) == 0;
-}
+// As GDM does: plymouth gives up the display with its splash left on screen. The
+// asking happens in bootsplash.cpp, where every round trip has a deadline, because
+// these calls sit on the way to the login screen.
 
 Daemon::Daemon(Config config)
     : m_config(std::move(config))
@@ -154,9 +136,13 @@ bool Daemon::start()
         CF_WARNING(base::LogCategory::defaultCategory())
                 << "Cannot register org.cutefish.DisplayManager; sessions will end on screen";
 
-    if (bootSplashRunning()) {
+    // The splash gives up the display before the login screen is started, under a
+    // deadline of its own: a splash client whose daemon has gone would otherwise sit
+    // here for as long as the machine is on, login screen unstarted behind it.
+    const std::string plymouth = splashClient();
+    if (splashRunning(plymouth)) {
         m_bootSplash = true;
-        execute("plymouth", {"deactivate"});
+        splashDeactivate(plymouth);
     }
 
     m_backgrounds.removeStale();
@@ -580,7 +566,10 @@ void Daemon::launchSession(PendingStart start)
             // with its splash retained the VT stays in KD_GRAPHICS with VT_AUTO,
             // where the kernel ignores every switch away from it.
             if (controlled && std::exchange(m_bootSplash, false)) {
-                execute("plymouth", {"quit", "--retain-splash"});
+                // Still a synchronous call, because the text mode is restored only once
+                // the splash has let go; bounded, because nothing is served by waiting
+                // on a client that is not answering.
+                splashQuitRetaining(splashClient());
                 restoreTextMode(activeVt());
             }
 
