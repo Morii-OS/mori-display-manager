@@ -23,6 +23,7 @@
 #include "base/locale.h"
 #include "base/strings.h"
 
+#include "../common/sessionenv.h"
 #include "../common/wire.h"
 
 using cutefish::i18n::tr;
@@ -391,6 +392,21 @@ int main()
     pam_putenv(pam, shell.c_str());
     if (!pam_getenv(pam, "PATH"))
         pam_putenv(pam, "PATH=/usr/local/bin:/usr/bin:/bin");
+
+    // The runtime directory and the bus inside it, in place before the session is opened
+    // so that the session modules are given them as well. pam_gnome_keyring is one of
+    // them: it starts the keyring daemon here, hands it this environment, and feeds it the
+    // password that has just been typed, which is what unlocks the login keyring instead
+    // of asking for a second password nobody chose. Without the two variables below that
+    // daemon has nowhere to put its sockets and every application opened later has no bus
+    // to find it on - a keyring that keeps nothing and a question at every start.
+    const std::string runtimeDirectory = dm::runtimeDirectoryFor(owner->uid);
+    int runtimeFailure = 0;
+    if (!dm::ensureRuntimeDirectory(runtimeDirectory, owner->uid, owner->gid, &runtimeFailure))
+        fprintf(stderr, "cutefish-dm-helper: no runtime directory %s: %s\n", runtimeDirectory.c_str(),
+                strerror(runtimeFailure));
+    for (const std::string &variable : dm::runtimeEnvironment(runtimeDirectory))
+        pam_putenv(pam, variable.c_str());
 
     g_opening = 1;
     status = pam_open_session(pam, 0);
