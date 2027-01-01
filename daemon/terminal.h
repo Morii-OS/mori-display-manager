@@ -5,7 +5,8 @@
 namespace dm {
 
 // A VT in KD_GRAPHICS that comes to the front keeps the previous master's
-// frame instead of showing the console.
+// frame instead of showing the console. Says whether the mode is in effect,
+// because a VT that was asked and did not take it shows the console.
 bool setGraphicsMode(int vt);
 
 // Undoes setGraphicsMode when nobody took the VT: in front, KD_GRAPHICS with

@@ -23,12 +23,25 @@ static int openVt(int vt)
 bool setGraphicsMode(int vt)
 {
     const int fd = openVt(vt);
-    if (fd < 0)
+    if (fd < 0) {
+        CF_WARNING(base::LogCategory::defaultCategory())
+                << "Cannot open VT" << vt << "to keep the console off the screen";
         return false;
+    }
 
     const bool set = ioctl(fd, KDSETMODE, KD_GRAPHICS) == 0;
+    // Asked for is not the same as in effect, and the difference is what the user
+    // sees: a VT that is in front and still in KD_TEXT shows the kernel console,
+    // login prompt and all, while a session's compositor is still starting.
+    int now = KD_TEXT;
+    const bool inEffect = ioctl(fd, KDGETMODE, &now) == 0 && now == KD_GRAPHICS;
+    if (!inEffect) {
+        CF_WARNING(base::LogCategory::defaultCategory())
+                << "VT" << vt << "is not in graphics mode" << (set ? "although it was set" : "")
+                << "- it shows the console";
+    }
     ::close(fd);
-    return set;
+    return inEffect;
 }
 
 void restoreTextMode(int vt)
