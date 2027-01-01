@@ -20,9 +20,31 @@ using cutefish::i18n::tr;
 
 namespace dm {
 
-// How long the login screen or a session may take to open its display.
-static constexpr int kControlTimeoutMs = 10000;
+// How long the login screen or a session may take to open its display, and how
+// often to look. What is being waited for is logind putting the VT into
+// VT_PROCESS, and that happens when the compositor reaches the seat - so it is
+// the compositor's start-up that sets the pace, not anything the login manager
+// can know in advance. Measured on a disposable guest, over a real login:
+//
+//   07:21:38.2  the session exists
+//   07:21:44.9  its VT is in VT_PROCESS        6.7 s later, machine otherwise idle
+//   07:21:45.1  the VT is in front
+//
+// and the same login again with every ioctl of the compositor's start-up traced:
+//
+//   07:17:27.8  the session exists
+//   07:17:42.1  the login manager gave up      at the 10 s it then allowed
+//   07:17:45.1  its VT is in VT_PROCESS        17.2 s later
+//
+// The session in the second run was destroyed for being three seconds late: it
+// had not failed, it had only not arrived yet, and the user was left back at the
+// login screen. So the wait is patient and gives up on a session only when the
+// session itself ends or fails, which is reported and ends this wait with it -
+// the timer belongs to the helper. The ceiling is where giving up is finally
+// reported instead of tried again.
 static constexpr int kControlPollMs = 20;
+static constexpr int kControlPatientMs = 60000;
+static constexpr int kControlCeilingMs = 180000;
 
 // How long the login screen outlives the switch to a session: the kernel takes
 // its cursor down with it, and the session's replaces it once its displays settle.
@@ -251,6 +273,10 @@ void Daemon::showGreeter()
     }
 
     HelperProcess *greeter = m_greeter.get();
+    // The same rule as for a session: the VT being switched to is put in graphics
+    // mode before it comes to the front, so what is on the screen while the login
+    // screen's compositor draws is the last frame, not the console underneath.
+    setGraphicsMode(m_config.greeterVt);
     whenControlled(greeter, m_config.greeterVt, [this, greeter](bool controlled) {
         if (m_stopping || m_shuttingDown || m_greeter.get() != greeter)
             return;
@@ -571,6 +597,12 @@ void Daemon::launchSession(PendingStart start)
                 // on a client that is not answering.
                 splashQuitRetaining(splashClient());
                 restoreTextMode(activeVt());
+                // Restoring text mode is about the VT being *left*, and the splash's VT
+                // and the session's VT can be the same one. The VT being switched *to*
+                // has to be in graphics mode before it is in front, or the first thing
+                // the session shows is the kernel console of its own VT - login prompt
+                // included - while its compositor draws its first frame.
+                setGraphicsMode(m_config.sessionVt);
             }
 
             // Never switch to a VT nobody took; end the session instead.
@@ -636,14 +668,32 @@ void Daemon::whenControlled(HelperProcess *helper, int vt, std::function<void(bo
     // The helper's, so the wait ends with it.
     base::Timer *timer = helper->addTimer();
     auto waited = std::make_shared<int>(0);
-    timer->onTimeout = [timer, waited, vt, then = std::move(then)] {
+    auto reported = std::make_shared<bool>(false);
+    timer->onTimeout = [timer, waited, reported, vt, then = std::move(then)] {
         *waited += kControlPollMs;
         const bool controlled = isControlled(vt);
-        if (!controlled && *waited < kControlTimeoutMs)
+        if (controlled) {
+            timer->stop();
+            then(true);
+            return;
+        }
+
+        // A takeover this late is the machine being slow, and slow is not broken:
+        // say so once, because the alternative - ending a session or a login screen
+        // that was about to come up - is what turned a slow start into a login the
+        // user had to make twice.
+        if (!*reported && *waited >= kControlPatientMs) {
+            *reported = true;
+            CF_WARNING(base::LogCategory::defaultCategory())
+                    << "Nobody has taken VT" << vt << "for" << *waited / 1000
+                    << "s - waiting on, because a session that has not failed is not one to end";
+        }
+
+        if (*waited < kControlCeilingMs)
             return;
 
         timer->stop();
-        then(controlled);
+        then(false);
     };
     timer->start(std::chrono::milliseconds(kControlPollMs));
 }
